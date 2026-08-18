@@ -7,6 +7,7 @@
 
 import { Client } from "@notionhq/client";
 import { env } from "./env.js";
+import { withRetry } from "./retry.js";
 
 export const notion = new Client({ auth: env.notionToken() });
 
@@ -111,10 +112,12 @@ function mapRow(page: any): EpisodeRow {
 
 /** Episodes the user has marked "Ready to Publish". */
 export async function getReadyEpisodes(): Promise<EpisodeRow[]> {
-  const res = await notion.databases.query({
-    database_id: env.podcastDb(),
-    filter: { property: PROP.status, select: { equals: STATUS.ready } },
-  });
+  const res = await withRetry("query ready episodes", () =>
+    notion.databases.query({
+      database_id: env.podcastDb(),
+      filter: { property: PROP.status, select: { equals: STATUS.ready } },
+    }),
+  );
   return res.results.map(mapRow);
 }
 
@@ -123,12 +126,14 @@ export async function getPublishedEpisodes(): Promise<EpisodeRow[]> {
   const rows: EpisodeRow[] = [];
   let cursor: string | undefined;
   do {
-    const res = await notion.databases.query({
-      database_id: env.podcastDb(),
-      filter: { property: PROP.captivateEpisodeId, rich_text: { is_not_empty: true } },
-      start_cursor: cursor,
-      page_size: 100,
-    });
+    const res = await withRetry("query published episodes", () =>
+      notion.databases.query({
+        database_id: env.podcastDb(),
+        filter: { property: PROP.captivateEpisodeId, rich_text: { is_not_empty: true } },
+        start_cursor: cursor,
+        page_size: 100,
+      }),
+    );
     rows.push(...res.results.map(mapRow));
     cursor = res.has_more ? (res.next_cursor ?? undefined) : undefined;
   } while (cursor);
@@ -140,17 +145,21 @@ export async function getPublishedEpisodes(): Promise<EpisodeRow[]> {
 const textProp = (s: string) => ({ rich_text: [{ text: { content: s.slice(0, 2000) } }] });
 
 export async function setStatus(pageId: string, status: string): Promise<void> {
-  await notion.pages.update({
-    page_id: pageId,
-    properties: { [PROP.status]: { select: { name: status } } },
-  });
+  await withRetry("set status", () =>
+    notion.pages.update({
+      page_id: pageId,
+      properties: { [PROP.status]: { select: { name: status } } },
+    }),
+  );
 }
 
 export async function saveMediaId(pageId: string, mediaId: string): Promise<void> {
-  await notion.pages.update({
-    page_id: pageId,
-    properties: { [PROP.captivateMediaId]: textProp(mediaId) },
-  });
+  await withRetry("save media id", () =>
+    notion.pages.update({
+      page_id: pageId,
+      properties: { [PROP.captivateMediaId]: textProp(mediaId) },
+    }),
+  );
 }
 
 export async function markPublished(
@@ -166,33 +175,42 @@ export async function markPublished(
   };
   if (opts.url) properties[PROP.episodeUrl] = { url: opts.url };
   if (opts.mp3Url) properties[PROP.mp3Url] = { url: opts.mp3Url };
-  await notion.pages.update({ page_id: pageId, properties });
+  await withRetry("mark published", () => notion.pages.update({ page_id: pageId, properties }));
 }
 
 export async function markError(pageId: string, message: string): Promise<void> {
-  await notion.pages.update({
-    page_id: pageId,
-    properties: {
-      [PROP.status]: { select: { name: STATUS.error } },
-      [PROP.error]: textProp(message),
-    },
-  });
+  await withRetry("mark error", () =>
+    notion.pages.update({
+      page_id: pageId,
+      properties: {
+        [PROP.status]: { select: { name: STATUS.error } },
+        [PROP.error]: textProp(message),
+      },
+    }),
+  );
 }
 
 export async function updateEpisodeStats(
   pageId: string,
   opts: { total: number; last30: number; syncedAt: string },
 ): Promise<void> {
-  await notion.pages.update({
-    page_id: pageId,
-    properties: {
-      [PROP.downloadsTotal]: { number: opts.total },
-      [PROP.downloads30d]: { number: opts.last30 },
-      [PROP.lastSynced]: { date: { start: opts.syncedAt } },
-    },
-  });
+  await withRetry("update episode stats", () =>
+    notion.pages.update({
+      page_id: pageId,
+      properties: {
+        [PROP.downloadsTotal]: { number: opts.total },
+        [PROP.downloads30d]: { number: opts.last30 },
+        [PROP.lastSynced]: { date: { start: opts.syncedAt } },
+      },
+    }),
+  );
 }
 
+/**
+ * Deliberately NOT wrapped in withRetry: this creates a row, and a retry after
+ * a lost response would add a duplicate snapshot to the chart. A missed daily
+ * snapshot is the cheaper failure.
+ */
 export async function appendStatsSnapshot(opts: {
   date: string;
   total: number;
