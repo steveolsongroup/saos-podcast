@@ -2,8 +2,12 @@ name: Publish episodes to Captivate
 
 on:
   schedule:
-    # Every 15 minutes. GitHub may delay scheduled runs under load.
-    - cron: "*/15 * * * *"
+    # Once a day at 16:00 UTC = 8am PST (9am PDT — cron has no DST awareness).
+    # Captivate handles the actual go-live time: publish.ts sends the Notion
+    # "Publish Date" and marks future episodes "Scheduled", so this poller only
+    # has to hand an episode over sometime before its date, not at it.
+    # GitHub may delay scheduled runs under load; use "Run workflow" to force one.
+    - cron: "0 16 * * *"
   workflow_dispatch: {} # manual "Run workflow" button
 
 # Avoid overlapping runs publishing the same episode twice.
@@ -16,8 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 20
           cache: npm

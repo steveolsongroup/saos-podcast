@@ -7,6 +7,7 @@
  */
 
 import type { Client } from "@notionhq/client";
+import { withRetry } from "./retry.js";
 
 function escapeHtml(s: string): string {
   return s
@@ -37,11 +38,13 @@ async function fetchAllBlocks(notion: Client, blockId: string): Promise<any[]> {
   const blocks: any[] = [];
   let cursor: string | undefined;
   do {
-    const res = await notion.blocks.children.list({
-      block_id: blockId,
-      start_cursor: cursor,
-      page_size: 100,
-    });
+    const res = await withRetry("list page blocks", () =>
+      notion.blocks.children.list({
+        block_id: blockId,
+        start_cursor: cursor,
+        page_size: 100,
+      }),
+    );
     blocks.push(...res.results);
     cursor = res.has_more ? (res.next_cursor ?? undefined) : undefined;
   } while (cursor);
